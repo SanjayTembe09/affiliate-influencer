@@ -18,6 +18,7 @@ class ProductCreateSchema(BaseModel):
     commission_percentage: float
 
 
+
 @router.get("/")
 def get_marketplace_products(
     page: int = Query(1, ge=1),
@@ -63,25 +64,18 @@ def get_marketplace_products(
         # --------------------------------------------------------
         # CREATOR
         # --------------------------------------------------------
-        # A creator sees only:
+        # All influencers can see:
         #
         # 1. Active marketplace products
         # 2. Published products
-        # 3. Products whose brand has an active affiliate program
-        # 4. Creator has an active membership in that program
+        # 3. Products from ALL brands
         #
-        # Additional A9.3 metadata is returned:
+        # Affiliate metadata is returned only when the creator
+        # has an active membership in an active affiliate program
+        # belonging to that product's brand.
         #
-        # - affiliate_program_id
-        # - affiliate_program_name
-        # - affiliate_program_brand_name
-        # - creator_membership_status
-        # - affiliate_offer_id
-        # - can_generate_affiliate_link
-        #
-        # IMPORTANT:
-        # We do NOT create an affiliate link here.
-        # Link generation remains handled by /affiliate-links.
+        # Affiliate link generation remains handled separately
+        # by /affiliate-links.
         # --------------------------------------------------------
 
         else:
@@ -89,28 +83,18 @@ def get_marketplace_products(
             where_clause = """
                 WHERE mp.status = 'active'
                   AND mp.promotion_status = 'published'
-                  AND ap.status = 'active'
-                  AND apm.creator_id = %s
-                  AND apm.status = 'active'
             """
 
-            filter_params = (user['id'],)
+            filter_params = ()
 
             count_sql = f"""
-                SELECT COUNT(DISTINCT mp.id) AS total
+                SELECT COUNT(*) AS total
                 FROM marketplace_products mp
-
-                INNER JOIN affiliate_programs ap
-                    ON ap.brand_id = mp.brand_id
-
-                INNER JOIN affiliate_program_members apm
-                    ON apm.program_id = ap.id
-
                 {where_clause}
             """
 
             products_sql = f"""
-                SELECT DISTINCT
+                SELECT
                     mp.*,
 
                     ap.id AS affiliate_program_id,
@@ -143,11 +127,24 @@ def get_marketplace_products(
 
                 FROM marketplace_products mp
 
-                INNER JOIN affiliate_programs ap
-                    ON ap.brand_id = mp.brand_id
-                   AND ap.status = 'active'
+                LEFT JOIN affiliate_programs ap
+                    ON ap.id = (
+                        SELECT ap2.id
+                        FROM affiliate_programs ap2
 
-                INNER JOIN affiliate_program_members apm
+                        INNER JOIN affiliate_program_members apm2
+                            ON apm2.program_id = ap2.id
+
+                        WHERE ap2.brand_id = mp.brand_id
+                          AND ap2.status = 'active'
+                          AND apm2.creator_id = %s
+                          AND apm2.status = 'active'
+
+                        ORDER BY ap2.id ASC
+                        LIMIT 1
+                    )
+
+                LEFT JOIN affiliate_program_members apm
                     ON apm.program_id = ap.id
                    AND apm.creator_id = %s
                    AND apm.status = 'active'
@@ -227,12 +224,13 @@ def get_marketplace_products(
 
         raise HTTPException(
             status_code=500,
-            detail=str(err),
+            detail=str(err)
         )
 
     finally:
         cursor.close()
         conn.close()
+
 
 
 @router.post("/")
@@ -261,9 +259,11 @@ def add_marketplace_product(
                 image_url,
                 price,
                 commission_percentage,
+                promotion_status,
                 status
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, 'active')
+            VALUES (%s, %s, %s, %s, %s, %s, %s, 'published', 'active')
+            
             """,
             (
                 user['id'],

@@ -59,13 +59,13 @@ class _MarketplaceProductDetailsScreenState
   }
 
   Future<void> _generateAffiliateLink() async {
-    final offerId = _intValue('affiliate_offer_id');
+    final productId = _intValue('id');
 
-    if (offerId == null) {
+    if (productId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Affiliate offer is not available for this product.',
+            'Product ID is missing. Unable to generate affiliate link.',
           ),
         ),
       );
@@ -77,8 +77,9 @@ class _MarketplaceProductDetailsScreenState
     });
 
     try {
-      final response = await ApiService.createAffiliateLink(
-        offerId: offerId,
+      final response =
+          await ApiService.createMarketplaceAffiliateLink(
+        productId: productId,
       );
 
       final link = response['link'];

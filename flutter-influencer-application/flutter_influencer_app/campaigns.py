@@ -55,44 +55,31 @@ def get_campaigns(
 
         # ---------------------------------------------------------
         # CREATOR / OTHER ROLES
+        # Show all active and published campaigns.
+        # Affiliate-program membership is not required.
         # ---------------------------------------------------------
         else:
             cursor.execute(
                 """
                 SELECT COUNT(*) AS total
-                FROM campaigns c
-                INNER JOIN affiliate_programs ap
-                    ON ap.brand_id = c.brand_id
-                INNER JOIN affiliate_program_members apm
-                    ON apm.program_id = ap.id
-                WHERE c.status = 'active'
-                  AND c.promotion_status = 'published'
-                  AND ap.status = 'active'
-                  AND apm.creator_id = %s
-                  AND apm.status = 'active'
-                """,
-                (user['id'],)
+                FROM campaigns
+                WHERE status = 'active'
+                  AND promotion_status = 'published'
+                """
             )
 
             total = cursor.fetchone()['total']
 
             cursor.execute(
                 """
-                SELECT DISTINCT c.*
-                FROM campaigns c
-                INNER JOIN affiliate_programs ap
-                    ON ap.brand_id = c.brand_id
-                INNER JOIN affiliate_program_members apm
-                    ON apm.program_id = ap.id
-                WHERE c.status = 'active'
-                  AND c.promotion_status = 'published'
-                  AND ap.status = 'active'
-                  AND apm.creator_id = %s
-                  AND apm.status = 'active'
-                ORDER BY c.id DESC
+                SELECT *
+                FROM campaigns
+                WHERE status = 'active'
+                  AND promotion_status = 'published'
+                ORDER BY id DESC
                 LIMIT %s OFFSET %s
                 """,
-                (user['id'], limit, offset)
+                (limit, offset)
             )
 
         rows = cursor.fetchall()

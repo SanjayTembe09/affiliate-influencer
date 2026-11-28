@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:video_player/video_player.dart';
 
 import 'api_service.dart';
 
@@ -19,8 +21,21 @@ class ProductPostScreen extends StatefulWidget {
 
 class _ProductPostScreenState
     extends State<ProductPostScreen> {
-  bool _creatingPost = false;
+  bool _creatingPost = false; 
   bool _publishing = false;
+
+  bool _generatingVideo = false;
+  bool _downloadingVideo = false;
+  bool _downloadingBrandVideo = false;
+
+  String? _videoUrl;
+  String? _videoError;
+
+  VideoPlayerController? _videoController;
+  // Brand-supplied product video
+  VideoPlayerController? _brandVideoController;
+  bool _brandVideoReady = false;
+  String? _brandVideoError;
 
   Map<String, dynamic>? _productPost;
 
@@ -30,6 +45,25 @@ class _ProductPostScreenState
   bool _publishTikTok = false;
 
   String? _errorMessage;
+
+  // Brand-supplied product media
+  List<String> get _productImageUrls {
+    final urls = [
+      widget.product['image_url'],
+      widget.product['image_url_2'],
+      widget.product['image_url_3'],
+    ];
+
+    return urls
+        .where((url) => url != null)
+        .map((url) => url.toString().trim())
+        .where((url) => url.isNotEmpty)
+        .toList();
+  }
+
+  String get _brandProductVideoUrl {
+    return (widget.product['video_url'] ?? '').toString().trim();
+  }
 
   // =========================================================
   // CREATE PRODUCT POST
@@ -59,10 +93,6 @@ class _ProductPostScreenState
         affiliateUrl: widget.affiliateUrl,
       );
 
-      setState(() {
-        _errorMessage =
-            'DEBUG affiliateUrl: ${widget.affiliateUrl}';
-      });
 
       if (!mounted) return;
 
@@ -104,6 +134,151 @@ class _ProductPostScreenState
         'Could not create Product Post.',
       );
     }
+  }
+
+  
+  // =========================================================
+  // PRODUCT PROMOTIONAL VIDEO
+  // =========================================================
+
+  Future<void> _generateProductVideo() async {
+    if (_generatingVideo || _productPost == null) return;
+
+    final postId = _productPost!['id'];
+
+    if (postId == null) {
+      _showMessage('Product Post ID is missing.');
+      return;
+    }
+
+    setState(() {
+      _generatingVideo = true;
+      _videoError = null;
+    });
+
+    try {
+      final result = await ApiService.generateProductPostVideo(
+        postId: int.parse(postId.toString()),
+      );
+
+      if (!mounted) return;
+
+      if (result['success'] != true ||
+          result['video_url'] == null ||
+          result['video_url'].toString().isEmpty) {
+        throw Exception(
+          result['error']?.toString() ??
+              result['message']?.toString() ??
+              'Video generation failed.',
+        );
+      }
+
+      final videoUrl = result['video_url'].toString();
+
+      setState(() {
+        _videoUrl = videoUrl;
+      });
+
+      await _initializeVideoPlayer(videoUrl);
+
+      if (!mounted) return;
+
+      _showMessage('Product promotional video is ready.');
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _videoError = e.toString();
+      });
+
+      _showMessage('Could not generate promotional video.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _generatingVideo = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _initializeVideoPlayer(String videoUrl) async {
+    final controller = VideoPlayerController.networkUrl(
+      Uri.parse(videoUrl),
+    );
+
+    try {
+      await controller.initialize();
+      await controller.setLooping(true);
+
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+
+      final oldController = _videoController;
+
+      setState(() {
+        _videoController = controller;
+      });
+
+      await oldController?.dispose();
+    } catch (e) {
+      await controller.dispose();
+      rethrow;
+    }
+  }
+
+  
+  Future<void> _downloadProductVideo() async {
+    if (_downloadingVideo) return;
+
+    final videoUrl = _videoUrl;
+
+    if (videoUrl == null || videoUrl.isEmpty) {
+      _showMessage('Generate the video before downloading.');
+      return;
+    }
+
+    setState(() {
+      _downloadingVideo = true;
+    });
+
+    try {
+      await ApiService.downloadProductVideo(
+        videoUrl: videoUrl,
+      );
+
+      if (!mounted) return;
+
+      _showMessage('Video saved to your phone gallery.');
+    } catch (e) {
+      if (!mounted) return;
+
+      _showMessage('Video download failed: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _downloadingVideo = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _copyAffiliateLink() async {
+    final affiliateLink = widget.affiliateUrl?.trim() ?? '';
+
+    if (affiliateLink.isEmpty) {
+      _showMessage('Affiliate link is not available.');
+      return;
+    }
+
+    await Clipboard.setData(
+      ClipboardData(text: affiliateLink),
+    );
+
+    if (!mounted) return;
+
+    _showMessage('Affiliate link copied.');
   }
 
   // =========================================================
@@ -527,6 +702,11 @@ class _ProductPostScreenState
                 price: price,
               ),
 
+              if (_brandProductVideoUrl.isNotEmpty) ...[
+                const SizedBox(height: 20),
+                _buildBrandProductVideoSection(),
+              ],
+
               const SizedBox(height: 20),
 
               if (_productPost == null)
@@ -534,6 +714,10 @@ class _ProductPostScreenState
 
               if (_productPost != null) ...[
                 _buildPostPreview(),
+
+                const SizedBox(height: 24),
+
+                _buildProductVideoSection(),
 
                 const SizedBox(height: 24),
 
@@ -556,6 +740,305 @@ class _ProductPostScreenState
   }
 
   // =========================================================
+  // BRAND-SUPPLIED PRODUCT VIDEO SECTION
+  // =========================================================
+
+  Widget _buildBrandProductVideoSection() {
+    final controller = _brandVideoController;
+
+    return Card(
+      elevation: 3,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Brand Product Video',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            if (_brandVideoError != null)
+              Text(
+                _brandVideoError!,
+                style: const TextStyle(color: Colors.red),
+              )
+            else if (!_brandVideoReady || controller == null)
+              const Center(
+                child: CircularProgressIndicator(),
+              )
+            else ...[
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: 280,
+                  ),
+                  child: AspectRatio(
+                    aspectRatio: controller.value.aspectRatio,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(12),
+                      child: VideoPlayer(controller),
+                    ),
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 12),
+
+              VideoProgressIndicator(
+                controller,
+                allowScrubbing: true,
+                padding: const EdgeInsets.symmetric(vertical: 8),
+              ),
+
+              Center(
+                child: IconButton(
+                  iconSize: 36,
+                  onPressed: () {
+                    if (controller.value.isPlaying) {
+                      controller.pause();
+                    } else {
+                      controller.play();
+                    }
+
+                    setState(() {});
+                  },
+                  icon: Icon(
+                    controller.value.isPlaying
+                        ? Icons.pause_circle
+                        : Icons.play_circle,
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 8),
+
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _downloadingBrandVideo
+                      ? null
+                      : () async {
+                          setState(() {
+                            _downloadingBrandVideo = true;
+                          });
+
+                          try {
+                            await ApiService.downloadProductVideo(
+                              videoUrl: _brandProductVideoUrl,
+                            );
+
+                            if (!mounted) return;
+
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Brand product video saved to gallery.',
+                                ),
+                              ),
+                            );
+                          } catch (e) {
+                            if (!mounted) return;
+
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(
+                                  'Video download failed: $e',
+                                ),
+                              ),
+                            );
+                          } finally {
+                            if (mounted) {
+                              setState(() {
+                                _downloadingBrandVideo = false;
+                              });
+                            }
+                          }
+                        },
+                  icon: _downloadingBrandVideo
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : const Icon(Icons.download),
+                  label: Text(
+                    _downloadingBrandVideo
+                        ? 'Downloading...'
+                        : 'Download Brand Video',
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  // =========================================================
+  // PRODUCT PROMOTIONAL VIDEO SECTION
+  // =========================================================
+
+  Widget _buildProductVideoSection() {
+    final controller = _videoController;
+
+    final affiliateUrl =
+        widget.affiliateUrl?.trim() ?? '';
+
+    return Card(
+      elevation: 3,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Product Promotional Video',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            if (_generatingVideo) ...[
+              const Center(
+                child: CircularProgressIndicator(),
+              ),
+              const SizedBox(height: 10),
+              const Center(
+                child: Text('Generating your promotional video...'),
+              ),
+            ],
+
+            if (_videoUrl == null)
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _generatingVideo
+                      ? null
+                      : _generateProductVideo,
+                  icon: const Icon(Icons.video_library),
+                  label: const Text('Generate 20-Second Video'),
+                ),
+              ),
+
+            if (_videoUrl != null) ...[
+              if (controller != null &&
+                  controller.value.isInitialized) ...[
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: 280,
+                    ),
+                    child: AspectRatio(
+                      aspectRatio: 9 / 16,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: VideoPlayer(controller),
+                      ),
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 12),
+
+                VideoProgressIndicator(
+                  controller,
+                  allowScrubbing: true,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                ),
+
+                Center(
+                  child: IconButton(
+                    iconSize: 36,
+                    onPressed: () {
+                      if (controller.value.isPlaying) {
+                        controller.pause();
+                      } else {
+                        controller.play();
+                      }
+
+                      setState(() {});
+                    },
+                    icon: Icon(
+                      controller.value.isPlaying
+                          ? Icons.pause_circle
+                          : Icons.play_circle,
+                    ),
+                  ),
+                ),
+              ] else ...[
+                const Text(
+                  'Video preview is unavailable. You can still download the video.',
+                ),
+              ],
+
+              const SizedBox(height: 12),
+
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: _downloadingVideo
+                      ? null
+                      : _downloadProductVideo,
+                  icon: _downloadingVideo
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : const Icon(Icons.download),
+                  label: Text(
+                    _downloadingVideo
+                        ? 'Downloading...'
+                        : 'Download Video to Gallery',
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 8),
+
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: affiliateUrl.isEmpty
+                      ? null
+                      : _copyAffiliateLink,
+                  icon: const Icon(Icons.copy),
+                  label: const Text('Copy Affiliate Link'),
+                ),
+              ),
+            ],
+
+            if (_videoError != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                _videoError!,
+                style: const TextStyle(
+                  color: Colors.red,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+ 
+  // =========================================================
   // PRODUCT PREVIEW
   // =========================================================
 
@@ -565,14 +1048,16 @@ class _ProductPostScreenState
     required String imageUrl,
     required String price,
   }) {
+    final imageUrls = _productImageUrls.isNotEmpty
+        ? _productImageUrls
+        : (imageUrl.trim().isNotEmpty ? [imageUrl.trim()] : <String>[]);
+
     return Card(
       elevation: 3,
       child: Padding(
-        padding:
-            const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(16),
         child: Column(
-          crossAxisAlignment:
-              CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
               'Selected Product',
@@ -584,14 +1069,51 @@ class _ProductPostScreenState
 
             const SizedBox(height: 16),
 
-            Center(
-              child: _buildLargeImage(
-                imageUrl,
-                height: 260,
+            ...imageUrls.map(
+              (url) => Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  children: [
+                    Center(
+                      child: _buildLargeImage(
+                        url,
+                        height: 260,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        try {
+                          await ApiService.downloadProductImage(
+                            imageUrl: url,
+                          );
+
+                          if (!mounted) return;
+
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Product image saved to gallery.'),
+                            ),
+                          );
+                        } catch (e) {
+                          if (!mounted) return;
+
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Image download failed: $e'),
+                            ),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.download),
+                      label: const Text('Download Image'),
+                    ),
+                  ],
+                ),
               ),
             ),
 
-            const SizedBox(height: 16),
+            const SizedBox(height: 4),
 
             Text(
               title,
@@ -616,8 +1138,7 @@ class _ProductPostScreenState
               Text(
                 description,
                 maxLines: 6,
-                overflow:
-                    TextOverflow.ellipsis,
+                overflow: TextOverflow.ellipsis,
               ),
             ],
           ],
@@ -625,6 +1146,7 @@ class _ProductPostScreenState
       ),
     );
   }
+
 
   // =========================================================
   // CREATE POST BUTTON
@@ -1112,5 +1634,50 @@ class _ProductPostScreenState
         ),
       ),
     );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+
+    if (_brandProductVideoUrl.isNotEmpty) {
+      _initializeBrandProductVideo();
+    }
+  }
+
+  Future<void> _initializeBrandProductVideo() async {
+    try {
+      final controller = VideoPlayerController.networkUrl(
+        Uri.parse(_brandProductVideoUrl),
+      );
+
+      _brandVideoController = controller;
+
+      await controller.initialize();
+      await controller.setLooping(true);
+
+      if (!mounted) return;
+
+      setState(() {
+        _brandVideoReady = true;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _brandVideoError = 'Unable to load brand product video: $e';
+      });
+    }
+  }
+
+  // =========================================================
+  // DISPOSE VIDEO CONTROLLER
+  // =========================================================
+
+  @override
+  void dispose() {
+    _videoController?.dispose();
+    _brandVideoController?.dispose();
+    super.dispose();
   }
 }

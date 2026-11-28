@@ -165,6 +165,51 @@ def create_affiliate_link(
             )
 
         # -----------------------------------------------------
+        # -----------------------------------------------------
+        # Reuse an existing active link for this creator + offer
+        # -----------------------------------------------------
+
+        cursor.execute(
+            """
+            SELECT id, tracking_code, destination_url
+            FROM affiliate_links
+            WHERE creator_id = %s
+              AND offer_id = %s
+              AND status = 'active'
+            ORDER BY id ASC
+            LIMIT 1
+            """,
+            (creator_id, offer["offer_id"])
+        )
+
+        existing_link = cursor.fetchone()
+
+        if existing_link:
+            existing_url = (
+                "https://affiliate-api.flexhappyhours.com"
+                f"/affiliate/r/{existing_link['tracking_code']}"
+            )
+
+            return {
+                "success": True,
+                "message": "Existing affiliate link returned.",
+                "link": {
+                    "id": existing_link["id"],
+                    "creator_id": creator_id,
+                    "offer_id": offer["offer_id"],
+                    "program_id": offer["program_id"],
+                    "brand_name": offer["brand_name"],
+                    "program_name": offer["program_name"],
+                    "title": offer["title"],
+                    "tracking_code": existing_link["tracking_code"],
+                    "affiliate_url": existing_url,
+                    "destination_url": existing_link["destination_url"],
+                    "status": "active",
+                    "affiliate_account_id": account["account_id"],
+                    "network_name": account["network_name"]
+                }
+            }
+
         # Generate unique tracking code
         # -----------------------------------------------------
 
@@ -267,6 +312,190 @@ def create_affiliate_link(
         raise HTTPException(
             status_code=500,
             detail="Failed to create affiliate link."
+        )
+
+    finally:
+        cursor.close()
+        conn.close()
+
+
+# ============================================================
+# Marketplace product request model
+# ============================================================
+
+class MarketplaceAffiliateLinkCreate(BaseModel):
+    product_id: int
+
+
+# ============================================================
+# POST /api/v1/affiliate-links/marketplace
+# Create a new affiliate link for a published marketplace product
+# ============================================================
+
+@router.post("/marketplace")
+def create_marketplace_affiliate_link(
+    data: MarketplaceAffiliateLinkCreate,
+    current_user: dict = Depends(verify_token)
+):
+    """
+    Create a new product-specific affiliate tracking link.
+
+    Requirements:
+    - Authenticated creator
+    - Product exists
+    - Product is active
+    - Product is published
+
+    No affiliate program, membership, or external account is required.
+    Every request creates a new tracking link.
+    """
+
+    if current_user.get("role") != "creator":
+        raise HTTPException(
+            status_code=403,
+            detail="Only creators can generate marketplace affiliate links"
+        )
+
+    creator_id = current_user.get("id")
+
+    if not creator_id:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid authenticated user"
+        )
+
+    conn = get_db()
+    cursor = conn.cursor(dictionary=True)
+
+    try:
+        # -----------------------------------------------------
+        # Find active and published marketplace product
+        # -----------------------------------------------------
+
+        cursor.execute(
+            """
+            SELECT
+                id,
+                brand_id,
+                title,
+                product_url,
+                price,
+                commission_percentage
+            FROM marketplace_products
+            WHERE id = %s
+              AND status = 'active'
+              AND promotion_status = 'published'
+            """,
+            (data.product_id,)
+        )
+
+        product = cursor.fetchone()
+
+        if not product:
+            raise HTTPException(
+                status_code=404,
+                detail="Marketplace product not found or is not available."
+            )
+
+        # -----------------------------------------------------
+        # Generate a new unique tracking code for every request
+        # -----------------------------------------------------
+
+        tracking_code = None
+
+        for _ in range(10):
+            candidate = "RMW-" + secrets.token_urlsafe(8)
+
+            cursor.execute(
+                """
+                SELECT id
+                FROM affiliate_links
+                WHERE tracking_code = %s
+                """,
+                (candidate,)
+            )
+
+            if not cursor.fetchone():
+                tracking_code = candidate
+                break
+
+        if not tracking_code:
+            raise HTTPException(
+                status_code=500,
+                detail="Unable to generate a unique tracking code."
+            )
+
+        # -----------------------------------------------------
+        # Create product-specific affiliate link
+        # -----------------------------------------------------
+
+        cursor.execute(
+            """
+            INSERT INTO affiliate_links
+            (
+                creator_id,
+                offer_id,
+                product_id,
+                tracking_code,
+                destination_url,
+                status
+            )
+            VALUES
+            (
+                %s,
+                NULL,
+                %s,
+                %s,
+                %s,
+                'active'
+            )
+            """,
+            (
+                creator_id,
+                product["id"],
+                tracking_code,
+                product["product_url"]
+            )
+        )
+
+        conn.commit()
+
+        link_id = cursor.lastrowid
+
+        affiliate_url = (
+            "https://affiliate-api.flexhappyhours.com"
+            f"/affiliate/r/{tracking_code}"
+        )
+
+        return {
+            "success": True,
+            "message": "Marketplace product affiliate link created.",
+            "link": {
+                "id": link_id,
+                "creator_id": creator_id,
+                "offer_id": None,
+                "product_id": product["id"],
+                "brand_id": product["brand_id"],
+                "product_title": product["title"],
+                "product_price": product["price"],
+                "commission_percentage": product["commission_percentage"],
+                "tracking_code": tracking_code,
+                "affiliate_url": affiliate_url,
+                "destination_url": product["product_url"],
+                "status": "active"
+            }
+        }
+
+    except HTTPException:
+        conn.rollback()
+        raise
+
+    except Exception as err:
+        conn.rollback()
+        print("Marketplace affiliate link error:", str(err))
+        raise HTTPException(
+            status_code=500,
+            detail="Failed to create marketplace affiliate link."
         )
 
     finally:

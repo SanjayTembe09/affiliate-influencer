@@ -2443,9 +2443,24 @@ Widget _buildAffiliateDetailRow({
         const SizedBox(height: 24),
 
         // ============================================================
-        // AFFILIATE PROGRAMS
+        // AVAILABLE MARKETPLACE PRODUCTS
         // ============================================================
 
+        _buildAvailableProductsSection(),
+
+        const SizedBox(height: 24),
+
+        // ============================================================
+        // AVAILABLE CAMPAIGNS
+        // ============================================================
+
+        _buildAvailableCampaignsSection(),
+
+        const SizedBox(height: 24),
+
+        // ============================================================
+        // AFFILIATE PROGRAMS
+        // =============================================================
 
 
         const SizedBox(height: 24),
@@ -2475,6 +2490,148 @@ Widget _buildAffiliateDetailRow({
       ],
     );
   }
+
+  
+  // ============================================================
+  // AVAILABLE MARKETPLACE PRODUCTS SECTION
+  // ============================================================
+
+  Widget _buildAvailableProductsSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionTitle(
+          'Available Products',
+          '$_marketplaceTotalProducts',
+        ),
+
+        const SizedBox(height: 12),
+
+        if (_isLoadingMarketplaceProducts)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 30),
+            child: Center(
+              child: CircularProgressIndicator(),
+            ),
+          )
+        else if (_marketplaceProducts.isEmpty)
+          _buildEmptyCard(
+            icon: Icons.shopping_bag_outlined,
+            message: 'No marketplace products available.',
+          )
+        else
+          ..._marketplaceProducts.map(
+            (product) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _buildMarketplaceProductCard(product),
+            ),
+          ),
+
+        // Marketplace pagination
+        if (!_isLoadingMarketplaceProducts &&
+            _marketplaceTotalPages > 1) ...[
+          const SizedBox(height: 4),
+
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed:
+                    (_marketplacePage > 1 &&
+                            !_isChangingMarketplacePage)
+                        ? () {
+                            _loadMarketplaceProducts(
+                              page: _marketplacePage - 1,
+                            );
+                          }
+                        : null,
+                icon: const Icon(Icons.chevron_left, size: 20),
+                label: const Text('Previous'),
+              ),
+
+              const SizedBox(width: 16),
+
+              Text(
+                '$_marketplacePage / $_marketplaceTotalPages',
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white70,
+                ),
+              ),
+
+              const SizedBox(width: 16),
+
+              OutlinedButton.icon(
+                onPressed:
+                    (_marketplacePage < _marketplaceTotalPages &&
+                            !_isChangingMarketplacePage)
+                        ? () {
+                            _loadMarketplaceProducts(
+                              page: _marketplacePage + 1,
+                            );
+                          }
+                        : null,
+                icon: const Icon(Icons.chevron_right, size: 20),
+                label: const Text('Next'),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 8),
+
+          if (_isChangingMarketplacePage)
+            const Center(
+              child: CircularProgressIndicator(),
+            ),
+        ],
+      ],
+    );
+  }
+
+  // ============================================================
+  // AVAILABLE CAMPAIGNS SECTION
+  // ============================================================
+
+  Widget _buildAvailableCampaignsSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionTitle(
+          'Available Campaigns',
+          '$_totalCampaigns',
+        ),
+
+        const SizedBox(height: 12),
+
+        if (_campaigns.isEmpty)
+          _buildEmptyCard(
+            icon: Icons.campaign_outlined,
+            message: 'No active campaigns available.',
+          )
+        else ...[
+          ..._campaigns.map(
+            (campaign) => Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _buildCampaignCard(campaign),
+            ),
+          ),
+
+          _buildPaginationControls(
+            currentPage: _campaignPage,
+            totalPages: _campaignTotalPages,
+            isLoading: _isChangingCampaignPage,
+            onPrevious: () {
+              _changeCampaignPage(_campaignPage - 1);
+            },
+            onNext: () {
+              _changeCampaignPage(_campaignPage + 1);
+            },
+          ),
+        ],
+      ],
+    );
+  }
+
 
   // ============================================================
   // AFFILIATE PROGRAMS SECTION

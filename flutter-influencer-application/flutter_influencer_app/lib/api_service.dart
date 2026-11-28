@@ -1,4 +1,7 @@
-﻿import 'dart:convert';
+import 'dart:convert';
+import 'dart:io';
+import 'package:gal/gal.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -975,6 +978,50 @@ static Future<Map<String, dynamic>> getAffiliateOffers({
     );
   }
 
+
+// ------------------------------------------------------------
+// CREATE MARKETPLACE PRODUCT AFFILIATE LINK
+// ------------------------------------------------------------
+
+static Future<Map<String, dynamic>> createMarketplaceAffiliateLink({
+  required int productId,
+}) async {
+  final headers = await _authHeaders();
+
+  final response = await http.post(
+    Uri.parse(
+      '$baseUrl/api/v1/affiliate-links/marketplace',
+    ),
+    headers: headers,
+    body: jsonEncode({
+      'product_id': productId,
+    }),
+  );
+
+  final data = jsonDecode(response.body);
+
+  if (response.statusCode == 200) {
+    if (data is Map<String, dynamic>) {
+      return data;
+    }
+
+    throw Exception(
+      'Invalid Marketplace Affiliate Link response.',
+    );
+  }
+
+  throw Exception(
+    data is Map<String, dynamic>
+        ? data['detail']?.toString() ??
+            data['error']?.toString() ??
+            data['message']?.toString() ??
+            'Unable to create Marketplace Affiliate Link '
+                '(${response.statusCode})'
+        : 'Unable to create Marketplace Affiliate Link '
+            '(${response.statusCode})',
+  );
+}
+
 // ============================================================
 // AFFILIATE EARNINGS
 // ============================================================
@@ -1072,11 +1119,154 @@ static Future<Map<String, dynamic>> requestAffiliatePayout({
   );
 }
 
+// ---------------------------------------------------------
+// GENERATE PRODUCT VIDEO
+// ---------------------------------------------------------
+
+static Future<Map<String, dynamic>> generateProductPostVideo({
+  required int postId,
+}) async {
+  final token = await getToken();
+
+  if (token == null || token.isEmpty) {
+    throw Exception(
+      'Authentication token is missing. Please login again.',
+    );
+  }
+
+  final response = await http.post(
+    Uri.parse(
+      '$socialPublisherBaseUrl/product-post/$postId/generate-video',
+    ),
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer $token',
+    },
+  );
+
+  final data = jsonDecode(response.body);
+
+  if (response.statusCode == 200) {
+    if (data is Map<String, dynamic>) {
+      return data;
+    }
+
+    throw Exception(
+      'Invalid Product Video Generation response.',
+    );
+  }
+
+  throw Exception(
+    data is Map<String, dynamic>
+        ? data['detail']?.toString() ??
+            data['error']?.toString() ??
+            'Unable to generate Product Video '
+                '(${response.statusCode})'
+        : 'Unable to generate Product Video '
+            '(${response.statusCode})',
+  );
+}
 
   // ---------------------------------------------------------
   // LOGOUT
   // ---------------------------------------------------------
 
+  
+  // ---------------------------------------------------------
+  // DOWNLOAD PRODUCT IMAGE TO DEVICE GALLERY
+  // ---------------------------------------------------------
+
+  static Future<void> downloadProductImage({
+    required String imageUrl,
+  }) async {
+    if (imageUrl.trim().isEmpty) {
+      throw Exception('Product image URL is missing.');
+    }
+
+    final uri = Uri.tryParse(imageUrl.trim());
+
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http')) {
+      throw Exception('Invalid product image URL.');
+    }
+
+    final response = await http.get(uri);
+
+    if (response.statusCode != 200) {
+      throw Exception(
+        'Unable to download image (${response.statusCode}).',
+      );
+    }
+
+    if (response.bodyBytes.isEmpty) {
+      throw Exception('Downloaded image is empty.');
+    }
+
+    final directory = await getTemporaryDirectory();
+
+    final fileName =
+        'rmworkz_product_image_${DateTime.now().millisecondsSinceEpoch}.jpg';
+
+    final file = File('${directory.path}/$fileName');
+
+    await file.writeAsBytes(response.bodyBytes, flush: true);
+
+    try {
+      await Gal.putImage(file.path);
+    } finally {
+      if (await file.exists()) {
+        await file.delete();
+      }
+    }
+  }
+
+  // ---------------------------------------------------------
+  // DOWNLOAD PRODUCT VIDEO TO DEVICE GALLERY
+  // ---------------------------------------------------------
+
+  static Future<void> downloadProductVideo({
+    required String videoUrl,
+  }) async {
+    if (videoUrl.trim().isEmpty) {
+      throw Exception('Product video URL is missing.');
+    }
+
+    final uri = Uri.tryParse(videoUrl.trim());
+
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http')) {
+      throw Exception('Invalid product video URL.');
+    }
+
+    final response = await http.get(uri);
+
+    if (response.statusCode != 200) {
+      throw Exception(
+        'Unable to download video (${response.statusCode}).',
+      );
+    }
+
+    if (response.bodyBytes.isEmpty) {
+      throw Exception('Downloaded video is empty.');
+    }
+
+    final directory = await getTemporaryDirectory();
+
+    final fileName =
+        'rmworkz_product_video_${DateTime.now().millisecondsSinceEpoch}.mp4';
+
+    final file = File('${directory.path}/$fileName');
+
+    await file.writeAsBytes(response.bodyBytes, flush: true);
+
+    try {
+      await Gal.putVideo(file.path);
+    } finally {
+      if (await file.exists()) {
+        await file.delete();
+      }
+    }
+  }
   static Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
 

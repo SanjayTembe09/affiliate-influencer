@@ -421,8 +421,10 @@ class _AuthScreenState extends State<AuthScreen> {
                         // ------------------------------------------------
                         // SWITCH LOGIN / REGISTER
                         // ------------------------------------------------
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                         Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 4,
                           children: [
                             Text(
                               _isRegisterMode
@@ -430,7 +432,6 @@ class _AuthScreenState extends State<AuthScreen> {
                                   : "Don't have an account?",
                               style: const TextStyle(color: Colors.white70),
                             ),
-
                             TextButton(
                               onPressed: _isLoading ? null : _switchMode,
                               child: Text(
